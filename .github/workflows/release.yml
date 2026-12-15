@@ -157,7 +157,6 @@ jobs:
             CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2=y \
             CONFIG_PACKAGE_luci-app-rtl9617c-multiwan=y \
             CONFIG_PACKAGE_luci-app-rtl9617c-status-temp=y \
-            CONFIG_PACKAGE_luci-app-rtl9617c-client-stats=y \
             CONFIG_PACKAGE_kmod-wireguard=y \
             CONFIG_PACKAGE_kmod-nft-offload=y \
             CONFIG_PACKAGE_kmod-tcp-bbr=y \
@@ -196,7 +195,7 @@ jobs:
                      luci-app-ddns-go luci-app-upnp luci-proto-wireguard wireguard-tools \
                      luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos-v2 \
                      luci-app-rtl9617c-iptv-v2 luci-app-rtl9617c-multiwan \
-                     luci-app-rtl9617c-status-temp luci-app-rtl9617c-client-stats; do
+                     luci-app-rtl9617c-status-temp; do
             if ! grep -q "^$pkg " "$manifest"; then
               echo "::error::package missing from firmware manifest: $pkg"
               exit 1
