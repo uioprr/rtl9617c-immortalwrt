@@ -85,6 +85,19 @@ jobs:
           mkdir -p package/net
           cp -a /tmp/ponwrt/package/net/adguardhome package/net/adguardhome
           cp -a /tmp/ponwrt/package/luci-app-adguardhome-lite package/luci-app-adguardhome-lite
+          # ponwrt 的 adguardhome Makefile 只定义了 Build/Prepare（解包预编译二进制），
+          # 没定义 Build/Compile，默认规则会在 PKG_BUILD_DIR 跑 make 而报
+          # "No targets specified and no makefile found"。补一个空 Build/Compile。
+          python3 - <<'PY'
+          p = 'package/net/adguardhome/Makefile'
+          s = open(p).read()
+          marker = '$(eval $(call BuildPackage,adguardhome))'
+          assert marker in s, 'BuildPackage marker not found'
+          assert 'define Build/Compile' not in s
+          s = s.replace(marker, 'define Build/Compile\n\t@true\nendef\n\n' + marker)
+          open(p, 'w').write(s)
+          PY
+          grep -n "Build/Compile" package/net/adguardhome/Makefile
           ls package/net/adguardhome package/luci-app-adguardhome-lite
 
       - name: Cache downloads
