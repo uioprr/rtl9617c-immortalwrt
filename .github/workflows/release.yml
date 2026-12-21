@@ -17,6 +17,13 @@ on:
 permissions:
   contents: read
 
+env:
+  # ccache：OpenWrt 把缓存写在 $(TOPDIR)/.ccache，不是 ccache 4 默认的 ~/.cache/ccache
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: file_macro,locale,time_macros
+  CCACHE_MAXSIZE: 2G
+
 concurrency:
   group: release-${{ inputs.tag || github.run_id }}
   cancel-in-progress: false
@@ -76,30 +83,6 @@ jobs:
           "$HOME/.cargo/bin/rustc" -V
           "$HOME/.cargo/bin/rustc" --print target-list | grep -qx aarch64-unknown-linux-musl
 
-      # AdGuard Home 核心（官方预编译 aarch64 二进制）与 LuCI 插件 lite 版
-      # 来自 uioprr/ponwrt 仓库（feeds 里没有 lite 插件，官方 adguardhome 带一套
-      # 会抢 53 端口的 init 脚本，所以用本地 package 覆盖）。
-      - name: Inject packages (AdGuard Home core + lite LuCI from uioprr/ponwrt)
-        run: |
-          git clone --depth 1 https://github.com/uioprr/ponwrt.git /tmp/ponwrt
-          mkdir -p package/net
-          cp -a /tmp/ponwrt/package/net/adguardhome package/net/adguardhome
-          cp -a /tmp/ponwrt/package/luci-app-adguardhome-lite package/luci-app-adguardhome-lite
-          # ponwrt 的 adguardhome Makefile 只定义了 Build/Prepare（解包预编译二进制），
-          # 没定义 Build/Compile，默认规则会在 PKG_BUILD_DIR 跑 make 而报
-          # "No targets specified and no makefile found"。补一个空 Build/Compile。
-          python3 - <<'PY'
-          p = 'package/net/adguardhome/Makefile'
-          s = open(p).read()
-          marker = '$(eval $(call BuildPackage,adguardhome))'
-          assert marker in s, 'BuildPackage marker not found'
-          assert 'define Build/Compile' not in s
-          s = s.replace(marker, 'define Build/Compile\n\t@true\nendef\n\n' + marker)
-          open(p, 'w').write(s)
-          PY
-          grep -n "Build/Compile" package/net/adguardhome/Makefile
-          ls package/net/adguardhome package/luci-app-adguardhome-lite
-
       - name: Cache downloads
         uses: actions/cache@v4
         with:
@@ -108,10 +91,29 @@ jobs:
           restore-keys: |
             rtl9617c-dl-
 
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: rtl9617c-ccache-${{ hashFiles('configs/*.config', 'feeds.conf.default') }}-${{ github.run_id }}
+          restore-keys: |
+            rtl9617c-ccache-${{ hashFiles('configs/*.config', 'feeds.conf.default') }}-
+            rtl9617c-ccache-
+
+      - name: ccache stats (restored)
+        run: |
+          echo "===== ccache 统计（缓存恢复后）====="
+          ccache -s || true
+
       - name: Install feeds
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+
+      - name: Patch ddns-scripts (sync LuCI registered IP after update)
+        run: |
+          git -C feeds/packages apply "$GITHUB_WORKSPACE/patches/ddns-scripts/0001-dynamic_dns_updater-sync-ipfile.patch"
+          grep -n 'sync registered IP' feeds/packages/net/ddns-scripts/files/usr/lib/ddns/dynamic_dns_updater.sh
 
       - name: Load repository signing key (optional)
         env:
@@ -159,10 +161,13 @@ jobs:
             CONFIG_PACKAGE_luci-app-openclash=y \
             CONFIG_PACKAGE_luci-proto-wireguard=y \
             CONFIG_PACKAGE_wireguard-tools=y \
-            CONFIG_PACKAGE_ddns-go=y \
-            CONFIG_PACKAGE_luci-app-ddns-go=y \
-            CONFIG_PACKAGE_adguardhome=y \
-            CONFIG_PACKAGE_luci-app-adguardhome-lite=y \
+            CONFIG_PACKAGE_luci-app-ddns=y \
+            CONFIG_PACKAGE_luci-i18n-ddns-zh-cn=y \
+            CONFIG_PACKAGE_ddns-scripts=y \
+            CONFIG_PACKAGE_ddns-scripts-services=y \
+            CONFIG_PACKAGE_ddns-scripts-cloudflare=y \
+            CONFIG_DEVEL=y \
+            CONFIG_CCACHE=y \
             CONFIG_PACKAGE_luci-app-upnp=y \
             CONFIG_PACKAGE_luci-app-rtl9617c-pon=y \
             CONFIG_PACKAGE_luci-app-rtl9617c-pe=y \
@@ -181,9 +186,11 @@ jobs:
             fi
           done
           for sym in \
+            CONFIG_PACKAGE_adguardhome \
             CONFIG_PACKAGE_luci-app-adguardhome \
-            CONFIG_PACKAGE_luci-app-ddns \
-            CONFIG_PACKAGE_ddns-scripts
+            CONFIG_PACKAGE_luci-app-adguardhome-lite \
+            CONFIG_PACKAGE_ddns-go \
+            CONFIG_PACKAGE_luci-app-ddns-go
           do
             if grep -qx "$sym=y" .config; then
               echo "::error::conflicting package enabled: $sym"
@@ -199,18 +206,31 @@ jobs:
       - name: Build youhua_pt1500_h01_2p5g
         run: make -j"$(nproc)" || make -j1 V=s
 
+      - name: ccache stats (build finished)
+        if: always()
+        run: |
+          echo "===== ccache 统计（构建结束）====="
+          ccache -s || true
+
       - name: Verify manifest
         run: |
           set -e
           manifest=$(ls -1 bin/targets/rtl9617c/generic/*.manifest | head -n 1)
           echo "Manifest: $manifest"
-          for pkg in luci-app-openclash luci-app-adguardhome-lite adguardhome ddns-go \
-                     luci-app-ddns-go luci-app-upnp luci-proto-wireguard wireguard-tools \
+          for pkg in luci-app-openclash luci-app-ddns ddns-scripts ddns-scripts-services \
+                     ddns-scripts-cloudflare luci-i18n-ddns-zh-cn \
+                     luci-app-upnp luci-proto-wireguard wireguard-tools \
                      luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos-v2 \
                      luci-app-rtl9617c-iptv-v2 luci-app-rtl9617c-multiwan \
                      luci-app-rtl9617c-status-temp; do
             if ! grep -q "^$pkg " "$manifest"; then
               echo "::error::package missing from firmware manifest: $pkg"
+              exit 1
+            fi
+          done
+          for pkg in adguardhome luci-app-adguardhome luci-app-adguardhome-lite ddns-go luci-app-ddns-go; do
+            if grep -q "^$pkg " "$manifest"; then
+              echo "::error::removed package still in firmware manifest: $pkg"
               exit 1
             fi
           done
