@@ -136,6 +136,31 @@ jobs:
             "$BUILD_VERSION" "$BUILD_VERSION" >> include/version.mk
           tail -n 4 include/version.mk
 
+      # sing-box 依赖 kmod-inet-diag / kmod-netlink-diag；这两个 kmod 对应的
+      # kernel 符号在 generic/rtl9617c config-6.18 里是 "is not set"，需要打开。
+      - name: Patch rtl9617c kernel config (enable INET/NETLINK diag for sing-box)
+        run: |
+          python3 - <<'PY'
+          p = "target/linux/rtl9617c/config-6.18"
+          want = ["CONFIG_INET_DIAG=m", "CONFIG_INET_TCP_DIAG=m", "CONFIG_INET_UDP_DIAG=m",
+                  "CONFIG_INET_RAW_DIAG=m", "CONFIG_NETLINK_DIAG=m"]
+          lines = open(p).read().splitlines()
+          todo = {w.split('=')[0]: w for w in want}
+          out = []
+          for l in lines:
+              k = l.split('=')[0].strip()
+              if k.startswith('# '):
+                  k = k[2:].replace(' is not set', '').strip()
+              if k in todo:
+                  out.append(todo.pop(k))
+              else:
+                  out.append(l)
+          out += list(todo.values())
+          open(p, 'w').write('\n'.join(out) + '\n')
+          print('patched', p)
+          PY
+          grep -nE '^CONFIG_(INET_DIAG|INET_TCP_DIAG|INET_UDP_DIAG|INET_RAW_DIAG|NETLINK_DIAG)=m' target/linux/rtl9617c/config-6.18
+
       - name: Configure youhua_pt1500_h01_2p5g
         run: |
           ./scripts/kconfig.pl + \
@@ -158,7 +183,15 @@ jobs:
             CONFIG_PACKAGE_luci-theme-argon=y \
             CONFIG_PACKAGE_luci-i18n-base-zh-cn=y \
             CONFIG_PACKAGE_default-settings-chn=y \
-            CONFIG_PACKAGE_luci-app-openclash=y \
+            CONFIG_PACKAGE_luci-app-homeproxy=y \
+            CONFIG_PACKAGE_luci-i18n-homeproxy-zh-cn=y \
+            CONFIG_PACKAGE_sing-box=y \
+            CONFIG_PACKAGE_kmod-inet-diag=y \
+            CONFIG_PACKAGE_kmod-netlink-diag=y \
+            CONFIG_PACKAGE_smartdns=y \
+            CONFIG_PACKAGE_luci-app-smartdns=y \
+            CONFIG_PACKAGE_luci-i18n-smartdns-zh-cn=y \
+            CONFIG_PACKAGE_luci-app-sqm=y \
             CONFIG_PACKAGE_luci-proto-wireguard=y \
             CONFIG_PACKAGE_wireguard-tools=y \
             CONFIG_PACKAGE_luci-app-ddns=y \
@@ -190,7 +223,8 @@ jobs:
             CONFIG_PACKAGE_luci-app-adguardhome \
             CONFIG_PACKAGE_luci-app-adguardhome-lite \
             CONFIG_PACKAGE_ddns-go \
-            CONFIG_PACKAGE_luci-app-ddns-go
+            CONFIG_PACKAGE_luci-app-ddns-go \
+            CONFIG_PACKAGE_luci-app-openclash
           do
             if grep -qx "$sym=y" .config; then
               echo "::error::conflicting package enabled: $sym"
@@ -217,7 +251,10 @@ jobs:
           set -e
           manifest=$(ls -1 bin/targets/rtl9617c/generic/*.manifest | head -n 1)
           echo "Manifest: $manifest"
-          for pkg in luci-app-openclash luci-app-ddns ddns-scripts ddns-scripts-services \
+          for pkg in sing-box luci-app-homeproxy luci-i18n-homeproxy-zh-cn \
+                     smartdns luci-app-smartdns luci-i18n-smartdns-zh-cn \
+                     kmod-inet-diag kmod-netlink-diag luci-app-sqm \
+                     luci-app-ddns ddns-scripts ddns-scripts-services \
                      ddns-scripts-cloudflare luci-i18n-ddns-zh-cn \
                      luci-app-upnp luci-proto-wireguard wireguard-tools \
                      luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos-v2 \
@@ -228,7 +265,8 @@ jobs:
               exit 1
             fi
           done
-          for pkg in adguardhome luci-app-adguardhome luci-app-adguardhome-lite ddns-go luci-app-ddns-go; do
+          for pkg in adguardhome luci-app-adguardhome luci-app-adguardhome-lite \
+                     ddns-go luci-app-ddns-go luci-app-openclash; do
             if grep -q "^$pkg " "$manifest"; then
               echo "::error::removed package still in firmware manifest: $pkg"
               exit 1
