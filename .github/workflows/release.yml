@@ -1,6 +1,8 @@
 name: Release ImmortalWrt RTL9617C (PT1500-H01)
 
 on:
+  repository_dispatch:
+    types: [release-build]
   workflow_dispatch:
     inputs:
       tag:
@@ -42,7 +44,7 @@ jobs:
       - name: Resolve version
         id: ver
         env:
-          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TAG: ${{ inputs.tag || github.event.client_payload.tag || '' }}
         run: |
           V="$INPUT_TAG"
           if [ -z "$V" ]; then
@@ -325,7 +327,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.build.outputs.version }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          PRERELEASE: ${{ github.event_name == 'repository_dispatch' && 'true' || inputs.prerelease }}
         run: |
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release/*.itb release/sha256sums \
