@@ -194,6 +194,7 @@ jobs:
             CONFIG_PACKAGE_luci-app-smartdns=y \
             CONFIG_PACKAGE_luci-i18n-smartdns-zh-cn=y \
             CONFIG_PACKAGE_luci-app-sqm=y \
+            CONFIG_PACKAGE_openssh-sftp-server=y \
             CONFIG_PACKAGE_luci-proto-wireguard=y \
             CONFIG_PACKAGE_wireguard-tools=y \
             CONFIG_PACKAGE_luci-app-ddns=y \
@@ -255,7 +256,7 @@ jobs:
           echo "Manifest: $manifest"
           for pkg in sing-box luci-app-homeproxy luci-i18n-homeproxy-zh-cn \
                      smartdns luci-app-smartdns luci-i18n-smartdns-zh-cn \
-                     kmod-inet-diag kmod-netlink-diag luci-app-sqm \
+                     kmod-inet-diag kmod-netlink-diag luci-app-sqm openssh-sftp-server \
                      luci-app-ddns ddns-scripts ddns-scripts-services \
                      ddns-scripts-cloudflare luci-i18n-ddns-zh-cn \
                      luci-app-upnp luci-proto-wireguard wireguard-tools \
