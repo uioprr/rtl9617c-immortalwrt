@@ -42,6 +42,7 @@ jobs:
     timeout-minutes: 360
     outputs:
       version: ${{ steps.ver.outputs.version }}
+      revision: ${{ steps.fwver.outputs.revision }}
 
     steps:
       - uses: actions/checkout@v6
@@ -182,13 +183,24 @@ jobs:
           fi
 
       - name: Set firmware version
+        id: fwver
         env:
-          BUILD_VERSION: ${{ steps.ver.outputs.version }}
+          BUILD_VERSION: ${{{{ steps.ver.outputs.version }}}}
         run: |
-          # 追加在 include/version.mk 末尾，覆盖前面的默认 SNAPSHOT 赋值
-          printf '\n# CI: 固件版本号取自 release tag / 构建日期\nVERSION_NUMBER:=%s\nVERSION_CODE:=%s\n' \
-            "$BUILD_VERSION" "$BUILD_VERSION" >> include/version.mk
-          tail -n 4 include/version.mk
+          set -euo pipefail
+          # fwupdate 用 revision（r<提交数>-<hash>）判断新旧；浅克隆/缺基提交时 getver.sh 会给出
+          # r0-xxx，这里回退到「全历史提交数-短 hash」，保证单调递增且符合 fwupdate 的格式
+          REV="$(bash scripts/getver.sh 2>/dev/null || true)"
+          if ! printf '%s\n' "$REV" | grep -qE '^r[1-9][0-9]*(\+[0-9]+)?-[0-9a-f]+$'; then
+            REV="r$(git rev-list --count HEAD)-$(git rev-parse --short=10 HEAD)"
+          fi
+          if ! printf '%s\n' "$REV" | grep -qE '^r[1-9][0-9]*(\+[0-9]+)?-[0-9a-f]+$'; then
+            echo "::error::无法得到合法的 revision: $REV"; exit 1
+          fi
+          echo "revision=$REV" >> "$GITHUB_OUTPUT"
+          printf '\n# CI: 固件版本号取自 release tag / 构建日期；REVISION 供 fwupdate 比较版本\nVERSION_NUMBER:=%s\nVERSION_CODE:=%s\nREVISION:=%s\n' \
+            "$BUILD_VERSION" "$BUILD_VERSION" "$REV" >> include/version.mk
+          tail -n 5 include/version.mk
 
       # sing-box 依赖 kmod-inet-diag / kmod-netlink-diag；这两个 kmod 对应的
       # kernel 符号在 generic/rtl9617c config-6.18 里是 "is not set"，需要打开。
@@ -314,7 +326,8 @@ jobs:
                      luci-app-upnp luci-proto-wireguard wireguard-tools \
                      luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos-v2 \
                      luci-app-rtl9617c-iptv-v2 luci-app-rtl9617c-multiwan \
-                     luci-app-rtl9617c-status-temp; do
+                     luci-app-rtl9617c-status-temp \
+                     fwupdate luci-app-fwupdate luci-i18n-fwupdate-zh-cn; do
             if ! grep -q "^$pkg " "$manifest"; then
               echo "::error::package missing from firmware manifest: $pkg"
               exit 1
@@ -341,9 +354,13 @@ jobs:
               ls -l "$outdir"
               exit 1
             fi
-            base=$(basename "$src")
-            name="${base/immortalwrt-/immortalwrt-rtl9617c-}"
-            cp -v "$src" "release/$name"
+            if [ "$pattern" = "*-squashfs-sysupgrade.itb" ]; then
+              # fwupdate 只认 immortalwrt-<device>-<revision>-squashfs-sysupgrade.itb
+              rev="${{ steps.fwver.outputs.revision }}"
+              cp -v "$src" "release/immortalwrt-youhua_pt1500_h01_2p5g-${rev}-squashfs-sysupgrade.itb"
+            else
+              cp -v "$src" "release/immortalwrt-rtl9617c-youhua_pt1500_h01_2p5g-initramfs-recovery.itb"
+            fi
           done
           ls -l release
 
